@@ -1,0 +1,304 @@
+//! Speech to text with a local whisper.cpp (`whisper-cli.exe` + a ggml model).
+//!
+//! Looked for in `whisper\` next to the exe (the release layout: `whisper-cli.exe`, its DLLs and
+//! `ggml-large-v3-turbo-q5_0.bin` side by side), else `<crate>/whisper/` with the exe under
+//! `bin/Release` (development). Override with `CC_MONITOR_WHISPER=<dir>`.
+//! Audio is 16 kHz mono PCM16 (what the Note 4 and the simulator send).
+use std::path::PathBuf;
+use std::time::Duration;
+
+const RATE: usize = 16_000;
+const MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
+
+fn whisper_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("CC_MONITOR_WHISPER") {
+        return PathBuf::from(d);
+    }
+    let beside = crate::config::exe_dir().join("whisper");
+    if beside.exists() || cfg!(not(debug_assertions)) {
+        return beside;
+    }
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/whisper"))
+}
+
+/// whisper-cli.exe directly in `dir`, or under `bin/Release` as a whisper.cpp build leaves it.
+fn whisper_cli(dir: &std::path::Path) -> PathBuf {
+    let flat = dir.join("whisper-cli.exe");
+    if flat.exists() { flat } else { dir.join("bin").join("Release").join("whisper-cli.exe") }
+}
+
+pub async fn transcribe(samples: Vec<i16>) -> Result<String, String> {
+    if samples.len() < RATE / 2 {
+        return Err("录音太短".into());
+    }
+    if too_quiet(&samples) {
+        return Err("没有听到声音".into());
+    }
+    let dir = whisper_dir();
+    let cli = whisper_cli(&dir);
+    let model = dir.join(MODEL);
+    if !cli.exists() || !model.exists() {
+        return Err(setup::status());
+    }
+    // The recording goes in on stdin and the text comes back on stdout (`-f -`, `-otxt -of -`):
+    // nothing is written to disk.
+    let mut cmd = tokio::process::Command::new(&cli);
+    cmd.arg("-m").arg(&model)
+        .args(["-l", "zh", "-nt", "-np"])
+        .args(["-t", &threads().to_string()])
+        // The encoder works on a 30 s window by default; sizing it to the clip is ~2.5x faster.
+        .args(["-ac", &audio_ctx(samples.len()).to_string()])
+        .args(["--prompt", "以下是普通话的句子，使用简体中文。"])
+        .args(["-f", "-", "-otxt", "-of", "-"])
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let mut child = cmd.spawn().map_err(|e| format!("Whisper 启动失败：{e}"))?;
+    let wav = wav_bytes(&samples);
+    let mut stdin = child.stdin.take().ok_or("Whisper 启动失败")?;
+    let feed = async move {
+        use tokio::io::AsyncWriteExt;
+        let _ = stdin.write_all(&wav).await; // closed when dropped: end of input
+    };
+    let out = tokio::time::timeout(Duration::from_secs(90), async {
+        let (_, out) = tokio::join!(feed, child.wait_with_output());
+        out
+    })
+    .await
+    .map_err(|_| "识别超时".to_string())?
+    .map_err(|e| format!("Whisper 启动失败：{e}"))?;
+    if !out.status.success() {
+        return Err("Whisper 识别失败".into());
+    }
+    let text = tidy(&String::from_utf8_lossy(&out.stdout));
+    if text.is_empty() { Err("没听清".into()) } else { Ok(text) }
+}
+
+/// First start: fetch the model (Hugging Face) into `whisper\` next to the exe, in the
+/// background. The release zip already carries whisper-cli built with Vulkan (GPU, falling
+/// back to the CPU); only if that is missing is the official CPU build fetched from GitHub.
+/// Uses Windows' own curl.exe and tar.exe.
+/// The model is downloaded to `.part` with resume, so an interrupted download continues.
+pub mod setup {
+    use super::{MODEL, whisper_cli, whisper_dir};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::Mutex;
+
+    const BIN_URL: &str = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
+    const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+    const MODEL_MB: u64 = 547;
+
+    enum State {
+        Idle,
+        Downloading,
+        Failed(String),
+    }
+    static STATE: Mutex<State> = Mutex::new(State::Idle);
+
+    pub fn ready() -> bool {
+        let dir = whisper_dir();
+        whisper_cli(&dir).exists() && dir.join(MODEL).exists()
+    }
+
+    /// Starts the download if anything is missing (and none is running).
+    pub fn ensure() {
+        if ready() {
+            return;
+        }
+        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*st, State::Downloading) {
+            return;
+        }
+        *st = State::Downloading;
+        std::thread::spawn(|| {
+            let r = install(&whisper_dir());
+            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = match r {
+                Ok(()) => State::Idle,
+                Err(e) => State::Failed(e),
+            };
+        });
+    }
+
+    /// For the voice screen when speech can't be recognised yet.
+    pub fn status() -> String {
+        let dir = whisper_dir();
+        match &*STATE.lock().unwrap_or_else(|e| e.into_inner()) {
+            State::Downloading if !whisper_cli(&dir).exists() => "语音包下载中：识别程序".into(),
+            State::Downloading => {
+                let mb = std::fs::metadata(dir.join(format!("{MODEL}.part"))).map_or(0, |m| m.len() >> 20);
+                format!("语音包下载中：{mb} / {MODEL_MB} MB")
+            }
+            State::Failed(e) => format!("语音包下载失败：{e}（重新打开 cc-monitor 会接着下载）"),
+            State::Idle => format!("没有语音包（{}）", dir.display()),
+        }
+    }
+
+    fn system32(exe: &str) -> PathBuf {
+        let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        root.join("System32").join(exe)
+    }
+
+    fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(cmd, 0x0800_0000); // CREATE_NO_WINDOW
+        let out = cmd.output().map_err(|e| format!("{what}启动失败：{e}"))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let err = String::from_utf8_lossy(&out.stderr);
+        Err(format!("{what}失败：{}", err.lines().last().unwrap_or("").trim()))
+    }
+
+    fn curl(url: &str, to: &Path, resume: bool) -> Result<(), String> {
+        let mut c = Command::new(system32("curl.exe"));
+        c.args(["-fsSL", "--retry", "3", "--connect-timeout", "30"]);
+        if resume {
+            c.args(["-C", "-"]);
+        }
+        run(c.arg("-o").arg(to).arg(url), "下载")
+    }
+
+    fn install(dir: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        if !whisper_cli(dir).exists() {
+            let tmp = std::env::temp_dir().join("cc-monitor-whisper");
+            let _ = std::fs::remove_dir_all(&tmp);
+            std::fs::create_dir_all(tmp.join("x")).map_err(|e| e.to_string())?;
+            let zip = tmp.join("whisper-bin-x64.zip");
+            curl(BIN_URL, &zip, false)?;
+            // tar.exe in System32 is bsdtar, which reads zip files.
+            run(Command::new(system32("tar.exe")).arg("-xf").arg(&zip).arg("-C").arg(tmp.join("x")), "解压")?;
+            let cli = find(&tmp.join("x"), "whisper-cli.exe").ok_or("压缩包里没有 whisper-cli.exe")?;
+            let from = cli.parent().unwrap();
+            for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                if name == "whisper-cli.exe" || name.ends_with(".dll") {
+                    std::fs::copy(e.path(), dir.join(e.file_name())).map_err(|e| e.to_string())?;
+                }
+            }
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        let model = dir.join(MODEL);
+        if !model.exists() {
+            let part = dir.join(format!("{MODEL}.part"));
+            curl(MODEL_URL, &part, true)?;
+            std::fs::rename(&part, &model).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if let Some(f) = find(&p, name) {
+                    return Some(f);
+                }
+            } else if e.file_name().to_string_lossy().eq_ignore_ascii_case(name) {
+                return Some(p);
+            }
+        }
+        None
+    }
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).clamp(1, 16))
+}
+
+/// Encoder context for a clip: 1500 frames = 30 s; keep a margin and round up to 64.
+fn audio_ctx(samples: usize) -> usize {
+    let frames = samples * 50 / RATE + 96;
+    frames.div_ceil(64).saturating_mul(64).clamp(256, 1500)
+}
+
+fn too_quiet(samples: &[i16]) -> bool {
+    let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+    peak < 600 // ~ -35 dBFS
+}
+
+fn wav_bytes(samples: &[i16]) -> Vec<u8> {
+    let data = (samples.len() * 2) as u32;
+    let mut b = Vec::with_capacity(44 + data as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    b.extend_from_slice(&1u16.to_le_bytes()); // mono
+    b.extend_from_slice(&(RATE as u32).to_le_bytes());
+    b.extend_from_slice(&(RATE as u32 * 2).to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data.to_le_bytes());
+    for s in samples {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    b
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
+}
+
+/// Join Whisper's lines, use full-width punctuation next to Chinese, and drop the
+/// stock phrases it produces from silence or noise.
+fn tidy(raw: &str) -> String {
+    let joined: String = raw.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("");
+    let chars: Vec<char> = joined.chars().collect();
+    let mut out = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        let near_cjk = i.checked_sub(1).and_then(|j| chars.get(j)).is_some_and(|&p| is_cjk(p))
+            || chars.get(i + 1).is_some_and(|&n| is_cjk(n));
+        out.push(match (c, near_cjk) {
+            (',', true) => '，',
+            ('?', true) => '？',
+            ('!', true) => '！',
+            (':', true) => '：',
+            (';', true) => '；',
+            _ => c,
+        });
+    }
+    const NOISE: [&str; 5] = ["[BLANK_AUDIO]", "字幕", "点赞", "订阅", "谢谢观看"];
+    if NOISE.iter().any(|n| out.contains(n)) && out.chars().count() < 40 {
+        return String::new();
+    }
+    out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs whisper and a 16 kHz mono PCM16 WAV of speech:
+    /// `CC_MONITOR_WHISPER=<dir> CC_MONITOR_WAV=<file> cargo test -- --ignored transcribes`
+    #[tokio::test]
+    #[ignore]
+    async fn transcribes_without_temp_files() {
+        let wav = std::fs::read(std::env::var("CC_MONITOR_WAV").expect("CC_MONITOR_WAV")).unwrap();
+        let samples: Vec<i16> = wav[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let text = transcribe(samples).await;
+        println!("{text:?}");
+        assert!(text.is_ok_and(|t| !t.is_empty()));
+    }
+
+    #[test]
+    fn tidies_whisper_output() {
+        assert_eq!(tidy("帮我把孔加深,然后导出。\n"), "帮我把孔加深，然后导出。");
+        assert_eq!(tidy("run cargo test, please"), "run cargo test, please");
+        assert_eq!(tidy("[BLANK_AUDIO]"), "");
+        assert_eq!(tidy("请不吝点赞 订阅 转发"), "");
+    }
+
+    #[test]
+    fn sizes_encoder_window() {
+        assert_eq!(audio_ctx(RATE * 7), 448);
+        assert_eq!(audio_ctx(RATE * 60), 1500);
+        assert_eq!(audio_ctx(RATE / 2), 256);
+    }
+}

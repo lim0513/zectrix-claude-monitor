@@ -1,0 +1,4 @@
+# opus (via zectrix-sdk) still declares cmake_minimum_required < 3.5, which CMake 4 rejects.
+[env]
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+

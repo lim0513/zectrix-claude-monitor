@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<title>Claude Monitor · Note 4 模拟</title>
+<style>
+  /* The device drawn to scale: 1 unit = 1 screen pixel = 0.2125 mm (400 px over the 85 mm
+     panel). Body 97.66 x 97.47 mm. --k is screen pixels per unit, set by fit(). */
+  :root { --k: 2; --bg: #2c2f33; --ink: #d4d6da; --dim: #8b9097; --line: #4a4f56; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+         background: radial-gradient(ellipse at 50% 40%, #3a3e43, var(--bg) 70%); font: 13px system-ui, sans-serif; color: var(--ink); overflow: hidden; }
+  .stage { position: relative; flex: none; }
+  .body { position: absolute; left: 50%; top: 50%; width: calc(460 * var(--k) * 1px); height: calc(459 * var(--k) * 1px);
+          border-radius: calc(30 * var(--k) * 1px); background: linear-gradient(160deg, #f7f6f3, #e6e4df);
+          box-shadow: inset 0 0 0 1px #fff8, inset 0 -2px 3px #0001, 0 2px 2px #0003, 0 18px 40px #0007; }
+  /* Recessed panel: 400 x 300, 30 units in from the sides, 31 from the top. */
+  .glass { position: absolute; left: calc(30 * var(--k) * 1px); top: calc(31 * var(--k) * 1px);
+           width: calc(400 * var(--k) * 1px); height: calc(300 * var(--k) * 1px); overflow: hidden;
+           border-radius: calc(7 * var(--k) * 1px); background: #eeece6;
+           box-shadow: 0 0 0 calc(3 * var(--k) * 1px) #dddbd5, 0 0 0 calc(3 * var(--k) * 1px + 1px) #c9c6bf, inset 0 1px 3px #0003; }
+  .glass img { position: absolute; left: 50%; top: 50%; image-rendering: pixelated; filter: contrast(0.9) brightness(0.98); }
+  /* Speaker grille, lower left: three staggered rows. */
+  .grille { position: absolute; left: calc(95 * var(--k) * 1px); top: calc(390 * var(--k) * 1px); display: grid; gap: calc(5 * var(--k) * 1px); }
+  .grille span { display: flex; gap: calc(7 * var(--k) * 1px); }
+  .grille span:nth-child(2) { padding-left: calc(6 * var(--k) * 1px); }
+  .grille i { width: calc(5 * var(--k) * 1px); height: calc(5 * var(--k) * 1px); border-radius: 50%; background: #9c998f; box-shadow: inset 0 1px 1px #0005; }
+  .mic { position: absolute; left: calc(345 * var(--k) * 1px); top: calc(404 * var(--k) * 1px); width: calc(4 * var(--k) * 1px); height: calc(4 * var(--k) * 1px);
+         border-radius: 50%; background: #8d8a82; }
+  /* Keys. OK: the round button lower right. Up / down: on the right edge. */
+  button.key { position: absolute; padding: 0; border: 0; cursor: pointer; user-select: none; touch-action: none; }
+  /* The real keys are white; here they are tinted so they read as clickable. */
+  .ok { left: calc(370 * var(--k) * 1px); top: calc(382 * var(--k) * 1px); width: calc(48 * var(--k) * 1px); height: calc(48 * var(--k) * 1px); border-radius: 50%;
+        background: radial-gradient(circle at 50% 38%, #8fb3f5, #4f7fdc 75%); box-shadow: 0 0 0 calc(2 * var(--k) * 1px) #c9d8f6, inset 0 -2px 3px #0003, 0 2px 4px #0003; }
+  .ok:hover { background: radial-gradient(circle at 50% 38%, #a3c1f7, #5a8be6 75%); }
+  .ok.hold, .ok:active { background: radial-gradient(circle at 50% 55%, #5a86da, #3b67c4 75%); box-shadow: 0 0 0 calc(2 * var(--k) * 1px) #c9d8f6, inset 0 2px 4px #0004; }
+  .ok.rec { background: radial-gradient(circle at 50% 45%, #f08c84, #cf4a40 75%); box-shadow: 0 0 0 calc(3 * var(--k) * 1px) #f3c4bf, inset 0 2px 4px #0004; }
+  .side { left: calc(100% - 1px); width: calc(6 * var(--k) * 1px); height: calc(46 * var(--k) * 1px); border-radius: 0 4px 4px 0;
+          background: linear-gradient(90deg, #3f6fcf, #7ea6f0 55%, #4a78d6); box-shadow: 1px 1px 2px #0004; }
+  .side::before { content: ""; position: absolute; inset: -6px -10px -6px -4px; } /* easier to hit */
+  .side:hover { background: linear-gradient(90deg, #4a7ce0, #98b9f5 55%, #5686e2); }
+  .side:active { transform: translateX(-1px); filter: brightness(0.9); }
+  .up { top: calc(250 * var(--k) * 1px); }
+  .down { top: calc(326 * var(--k) * 1px); }
+  button.key:focus-visible { outline: 2px solid #5fa0ff; outline-offset: 2px; }
+
+  .hint { min-height: 18px; color: var(--dim); text-align: center; }
+  .hint.rec { color: #ff8a80; }
+
+  /* Settings: one line. What goes to config.toml, applied at once. */
+  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; padding: 0 12px 4px; }
+  .bar input, .bar select, .bar button { font: inherit; color: var(--ink); background: #1f2226; border: 1px solid var(--line); border-radius: 6px; height: 28px; box-sizing: border-box; }
+  .bar input { width: 15ch; padding: 0 8px; font-variant-numeric: tabular-nums; }
+  .bar input.bad { border-color: #d0605a; }
+  .bar select { padding: 0 6px; }
+  .bar button { padding: 0 12px; cursor: pointer; }
+  .bar button:hover { border-color: #6b717a; }
+  .bar :focus-visible { outline: 2px solid #5fa0ff; outline-offset: 1px; }
+  .field { position: relative; display: flex; }
+  .field input { border-radius: 6px 0 0 6px; }
+  .field #pick { border-radius: 0 6px 6px 0; border-left: 0; padding: 0 8px; color: var(--dim); }
+  .save { background: #3a6fd8 !important; border-color: #3a6fd8 !important; color: #fff !important; }
+  .status { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); white-space: nowrap; }
+  .status::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot, #666); }
+  .status.on { --dot: #5cb85c; color: var(--ink); } .status.wait { --dot: #e0a537; } .status.err { --dot: #e0605a; }
+  /* Nearby devices, opened from the arrow in the address field. */
+  .picker { position: absolute; left: 0; bottom: calc(100% + 6px); min-width: 300px; z-index: 5; padding: 4px; border-radius: 8px;
+            background: #24272b; border: 1px solid var(--line); box-shadow: 0 8px 24px #0008; }
+  .picker button, .picker p { display: flex; justify-content: space-between; gap: 16px; width: 100%; height: auto; margin: 0; padding: 7px 10px;
+                              border: 0; border-radius: 5px; background: none; text-align: left; }
+  .picker button:hover, .picker button:focus-visible { background: #33373c; outline: none; }
+  .picker small { flex: none; white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .picker p { color: var(--dim); }
+  .picker .again { color: #8db4ff; border-top: 1px solid #33373c; border-radius: 0 0 5px 5px; }
+</style>
+<div class="stage" id="stage">
+  <div class="body" id="dev">
+    <div class="glass"><img id="s" src="/screen.png" alt="设备屏幕"></div>
+    <div class="grille" aria-hidden="true">
+      <span><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    </div>
+    <span class="mic" aria-hidden="true"></span>
+    <button class="key ok" id="ok" aria-label="OK" title="OK：短按确认，按住说话"></button>
+    <button class="key side up" id="up" aria-label="上键" title="上键（键盘 ↑ / ←）"></button>
+    <button class="key side down" id="down" aria-label="下键" title="下键（键盘 ↓ / →）"></button>
+  </div>
+</div>
+<div class="hint" id="hint" aria-live="polite">短按 OK 确认，按住 OK 说话</div>
+<form class="bar" id="settings" autocomplete="off">
+  <div class="field">
+    <input id="ip" aria-label="设备 IP" placeholder="设备 IP" spellcheck="false">
+    <button type="button" id="pick" aria-label="搜索附近设备" aria-haspopup="listbox" aria-expanded="false" title="搜索附近设备">▾</button>
+    <div class="picker" id="picker" role="listbox" aria-label="附近设备" hidden></div>
+  </div>
+  <button id="save" class="save" type="submit" hidden>保存</button>
+  <span class="status" id="status" aria-live="polite">未设置</span>
+  <select id="rot" aria-label="屏幕方向" title="设备怎么放"></select>
+</form>
+<script>
+  // The device is drawn landscape, as the panel sits in it, and turned as it stands: by
+  // -rotation. The picture comes upright, so inside it is turned back by +rotation.
+  const img = document.getElementById('s'), dev = document.getElementById('dev'), stage = document.getElementById('stage');
+  let rotation = 0;
+  function fit() {
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const room = 480; // the body and its side keys, either way round
+    const k = Math.max(0.5, Math.min(2, (innerWidth - 40) / room, (innerHeight - 110) / room));
+    document.documentElement.style.setProperty('--k', k);
+    stage.style.width = stage.style.height = room * k + 'px';
+    dev.style.transform = `translate(-50%, -50%) rotate(${-rotation}deg)`;
+    if (w) {
+      img.style.width = w * k + 'px'; img.style.height = h * k + 'px';
+      img.style.transform = `translate(-50%, -50%) rotate(${rotation}deg)`;
+    }
+  }
+  img.addEventListener('load', fit);
+  addEventListener('resize', fit);
+  let boot = null, ver = null;
+  async function poll() {
+    try {
+      // A restarted server may bring a new version of this page: reload to pick it up.
+      const b = await (await fetch('/boot', {cache: 'no-store'})).text();
+      if (boot && b !== boot && !rec) { location.reload(); return; }
+      boot = b;
+      const v = await (await fetch('/version', {cache: 'no-store'})).text();
+      if (v !== ver) { ver = v; img.src = '/screen.png?' + v; }
+    } catch (e) {}
+    setTimeout(poll, 1000);
+  }
+
+  // Settings. Refreshed from the app unless being edited, so a change made in the tray menu
+  // (orientation) shows up here too.
+  const ip = document.getElementById('ip'), save = document.getElementById('save');
+  const statusEl = document.getElementById('status'), rot = document.getElementById('rot');
+  let savedIp = null, ipNote = '', online = false, devId = '';
+  const ipOk = v => v === '' || /^(\d{1,3}\.){3}\d{1,3}(:\d{1,5})?$/.test(v) || /^[0-9a-fA-F]{12}$/.test(v);
+  function showStatus(s) {
+    const [text, cls] = ipNote ? [ipNote, 'err']
+      : !s.device ? ['只用模拟器', '']
+      : s.online ? [s.status || '已连接', 'on']
+      : [s.status || '正在连接…', /^连不上：|另一台设备/.test(s.status) ? 'err' : 'wait'];
+    statusEl.textContent = text; statusEl.className = 'status ' + cls;
+    statusEl.title = devId ? `设备 ID ${devId}（IP 变了会按它找回）` : '连上后记下设备 ID';
+  }
+  function dirty() {
+    const v = ip.value.trim();
+    save.hidden = v === savedIp || !ipOk(v);
+  }
+  async function loadSettings() {
+    try {
+      const s = await (await fetch('/settings', {cache: 'no-store'})).json();
+      if (!rot.options.length) for (const [r, label] of s.rotations) rot.add(new Option(label, r));
+      if (document.activeElement !== rot) rot.value = s.rotation;
+      if (s.rotation !== rotation) { rotation = s.rotation; fit(); }
+      if (document.activeElement !== ip && ip.value.trim() === (savedIp ?? '')) ip.value = s.device;
+      savedIp = s.device; devId = s.id; online = s.online;
+      dirty(); showStatus(s);
+    } catch (e) {}
+  }
+  async function put(body) {
+    const r = await fetch('/settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (!r.ok) throw new Error(await r.text());
+  }
+  ip.addEventListener('input', () => {
+    ipNote = '';
+    const v = ip.value.trim();
+    // The first three numbers alone ("192.168.0.") are fine for searching, not for saving.
+    ip.classList.toggle('bad', !ipOk(v) && !/^(\d{1,3}\.){2}\d{1,3}\.?$/.test(v));
+    dirty();
+  });
+  document.getElementById('settings').addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = ip.value.trim();
+    if (!ipOk(v)) { ipNote = 'IP 格式不对，例如 192.168.0.126'; showStatus({}); return; }
+    save.hidden = true;
+    try { await put({device: v}); ipNote = ''; savedIp = v; } catch (err) { ipNote = err.message; }
+    loadSettings();
+  });
+  rot.addEventListener('change', () => put({rotation: +rot.value}).then(loadSettings, err => { ipNote = err.message; loadSettings(); }));
+
+  // Nearby devices: Note 4s answering on this PC's network, around the current address, and
+  // around what is typed in the field ("192.168.0." searches that network).
+  const pick = document.getElementById('pick'), picker = document.getElementById('picker');
+  let found = null, scanning = null;
+  function row(text, note) {
+    const p = document.createElement('p');
+    p.append(text); if (note) { const s = document.createElement('small'); s.textContent = note; p.append(s); }
+    return p;
+  }
+  function drawPicker() {
+    picker.replaceChildren();
+    if (scanning) picker.append(row('正在搜索附近的设备…', '约 6 秒'));
+    else if (found && found.error) picker.append(row('搜索失败：' + found.error));
+    else if (found && !found.length) picker.append(row('没找到。设备要开着“联网保持”；在别的网段时，先填那段的前三位（如 192.168.0.）'));
+    for (const d of (!scanning && Array.isArray(found) ? found : [])) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.setAttribute('role', 'option');
+      b.append(d.ip); const s = document.createElement('small');
+      s.textContent = d.id + (d.current ? '  当前这台' : ''); b.append(s);
+      b.addEventListener('click', () => choose(d));
+      picker.append(b);
+    }
+    if (!scanning) {
+      const again = document.createElement('button');
+      again.type = 'button'; again.className = 'again'; again.textContent = '再搜一次';
+      again.addEventListener('click', () => scan());
+      picker.append(again);
+    }
+  }
+  function scan() {
+    if (!scanning) {
+      scanning = (async () => {
+        try {
+          const r = await fetch('/scan', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({near: ip.value.trim()})});
+          if (!r.ok) throw new Error(await r.text());
+          found = (await r.json()).devices;
+        } catch (e) { found = {error: e.message}; }
+        scanning = null;
+        if (!picker.hidden) drawPicker();
+      })();
+    }
+    if (!picker.hidden) drawPicker();
+    return scanning;
+  }
+  function openPicker(open) {
+    picker.hidden = !open; pick.setAttribute('aria-expanded', open);
+    if (!open) return;
+    if (!found && !scanning) scan(); else drawPicker();
+  }
+  async function choose(d) {
+    openPicker(false);
+    ip.value = d.ip; ip.classList.remove('bad'); ipNote = '';
+    try { await put({device: d.ip, id: d.id}); savedIp = d.ip; } catch (err) { ipNote = err.message; }
+    loadSettings();
+  }
+  pick.addEventListener('click', () => openPicker(picker.hidden));
+  document.addEventListener('pointerdown', e => { if (!picker.hidden && !e.target.closest('.field')) openPicker(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !picker.hidden) { openPicker(false); pick.focus(); } });
+
+  setInterval(loadSettings, 2000);
+  // No device set, or it isn't connected: search straight away, and show the list when there
+  // is nothing set yet.
+  loadSettings().then(() => {
+    if (savedIp === '') openPicker(true);
+    else if (!online) scan();
+  });
+
+  // Keys. Standing so that the panel's up key ends up below or right of its down key, the two
+  // swap, as on the device (config.rs device_key).
+  function k(name) { fetch('/key/' + name, {method: 'POST'}); }
+  const side = name => rotation === 180 || rotation === 270 ? (name === 'up' ? 'down' : 'up') : name;
+  document.getElementById('up').addEventListener('click', () => k(side('up')));
+  document.getElementById('down').addEventListener('click', () => k(side('down')));
+  // Arrow keys: up / left = previous, down / right = next, wherever the keys sit.
+  document.addEventListener('keydown', e => {
+    if (e.target.closest('input, select, .picker') || e.repeat) return;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); k('up'); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); k('down'); }
+  });
+
+  // OK like the device's Confirm key: short press = OK, hold = push-to-talk.
+  // Audio is captured at 16 kHz mono and sent as raw PCM16 when the key is released.
+  const ok = document.getElementById('ok');
+  const hint = document.getElementById('hint');
+  const say = (text, recording) => { hint.textContent = text; hint.classList.toggle('rec', !!recording); };
+  const HOLD_MS = 500;
+  let holdTimer = null, rec = null, starting = null;
+
+  async function startRecording() {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true}});
+    const ctx = new AudioContext({sampleRate: 16000});
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const chunks = [];
+    proc.onaudioprocess = e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    src.connect(proc); proc.connect(ctx.destination);
+    rec = {stream, ctx, proc, chunks};
+    ok.classList.remove('hold'); ok.classList.add('rec');
+    say('● 录音中，说完松开', true);
+    fetch('/voice/start', {method: 'POST'});
+  }
+
+  async function stopRecording() {
+    const r = rec; rec = null;
+    ok.classList.remove('rec');
+    say('识别中，结果会显示在屏幕上');
+    setTimeout(() => say('短按 OK 确认，按住 OK 说话'), 4000);
+    r.proc.disconnect(); r.stream.getTracks().forEach(t => t.stop()); await r.ctx.close();
+    const n = r.chunks.reduce((a, c) => a + c.length, 0);
+    const pcm = new Int16Array(n);
+    let i = 0;
+    for (const c of r.chunks) for (const x of c) pcm[i++] = Math.max(-1, Math.min(1, x)) * 0x7fff;
+    fetch('/voice', {method: 'POST', body: pcm.buffer, headers: {'Content-Type': 'application/octet-stream'}});
+  }
+
+  ok.addEventListener('pointerdown', e => {
+    ok.setPointerCapture(e.pointerId);
+    ok.classList.add('hold');
+    say('继续按住开始录音…');
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      say('正在打开麦克风…');
+      starting = startRecording().catch(err => { ok.classList.remove('hold'); say('麦克风不可用：' + err.message, true); });
+    }, HOLD_MS);
+  });
+  ok.addEventListener('pointerup', async () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer); holdTimer = null;
+      ok.classList.remove('hold'); say('短按 OK 确认，按住 OK 说话');
+      k('ok'); return;
+    }
+    if (starting) { await starting; starting = null; }  // released while the microphone was opening
+    if (rec) stopRecording();
+  });
+  ok.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) k('ok'); } });
+  fit();
+  poll();
+</script>
+</html>

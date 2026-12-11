@@ -1,0 +1,9 @@
+/target/
+/dist/
+/whisper/
+/vendor/
+/probe/
+/data/
+config.toml
+!/.cargo/config.toml
+/demo-*.png
