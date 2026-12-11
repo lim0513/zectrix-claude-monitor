@@ -27,11 +27,42 @@ fn whisper_cli(dir: &std::path::Path) -> PathBuf {
     if flat.exists() { flat } else { dir.join("bin").join("Release").join("whisper-cli.exe") }
 }
 
+/// Transcribes a clip and logs its length, level and timing (never the words).
+/// With `CC_MONITOR_KEEP_AUDIO=<dir>` each clip is also saved there as a WAV, with what it was
+/// heard as beside it: for looking into bad recognition only, off by default.
 pub async fn transcribe(samples: Vec<i16>) -> Result<String, String> {
+    let started = std::time::Instant::now();
+    let r = recognize(&samples).await;
+    let (peak, rms) = levels(&samples);
+    crate::log::line(&format!(
+        "voice: 录音 {:.1} 秒，峰值 {peak:.0} dBFS，平均 {rms:.0} dBFS，识别 {:.1} 秒{}",
+        samples.len() as f64 / RATE as f64,
+        started.elapsed().as_secs_f64(),
+        r.as_ref().err().map(|e| format!("：{e}")).unwrap_or_default(),
+    ));
+    if let Some(dir) = std::env::var_os("CC_MONITOR_KEEP_AUDIO").map(PathBuf::from) {
+        let stem = dir.join(chrono::Local::now().format("%m%d-%H%M%S").to_string());
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(stem.with_extension("wav"), wav_bytes(&samples));
+        let text = match &r { Ok(t) => t.clone(), Err(e) => format!("（{e}）") };
+        let _ = std::fs::write(stem.with_extension("txt"), text);
+    }
+    r
+}
+
+/// Peak and RMS level in dBFS.
+fn levels(samples: &[i16]) -> (f64, f64) {
+    let db = |v: f64| 20.0 * (v.max(1.0) / 32768.0).log10();
+    let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0) as f64;
+    let sq: f64 = samples.iter().map(|&s| (s as f64) * (s as f64)).sum();
+    (db(peak), db((sq / samples.len().max(1) as f64).sqrt()))
+}
+
+async fn recognize(samples: &[i16]) -> Result<String, String> {
     if samples.len() < RATE / 2 {
         return Err("录音太短".into());
     }
-    if too_quiet(&samples) {
+    if too_quiet(samples) {
         return Err("没有听到声音".into());
     }
     let dir = whisper_dir();
@@ -46,8 +77,9 @@ pub async fn transcribe(samples: Vec<i16>) -> Result<String, String> {
     cmd.arg("-m").arg(&model)
         .args(["-l", "zh", "-nt", "-np"])
         .args(["-t", &threads().to_string()])
-        // The encoder works on a 30 s window by default; sizing it to the clip is ~2.5x faster.
-        .args(["-ac", &audio_ctx(samples.len()).to_string()])
+        // Full 30 s encoder window (no `-ac`): a window sized to a short clip makes the
+        // decoder repeat itself ("1234567" came back as "一二二三四五六七一一二二三…"), and on
+        // the GPU it saves next to nothing.
         .args(["--prompt", "以下是普通话的句子，使用简体中文。"])
         .args(["-f", "-", "-otxt", "-of", "-"])
         .kill_on_drop(true)
@@ -57,7 +89,7 @@ pub async fn transcribe(samples: Vec<i16>) -> Result<String, String> {
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let mut child = cmd.spawn().map_err(|e| format!("Whisper 启动失败：{e}"))?;
-    let wav = wav_bytes(&samples);
+    let wav = wav_bytes(samples);
     let mut stdin = child.stdin.take().ok_or("Whisper 启动失败")?;
     let feed = async move {
         use tokio::io::AsyncWriteExt;
@@ -263,12 +295,6 @@ fn threads() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).clamp(1, 16))
 }
 
-/// Encoder context for a clip: 1500 frames = 30 s; keep a margin and round up to 64.
-fn audio_ctx(samples: usize) -> usize {
-    let frames = samples * 50 / RATE + 96;
-    frames.div_ceil(64).saturating_mul(64).clamp(256, 1500)
-}
-
 fn too_quiet(samples: &[i16]) -> bool {
     let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
     peak < 600 // ~ -35 dBFS
@@ -346,12 +372,5 @@ mod tests {
         assert_eq!(tidy("run cargo test, please"), "run cargo test, please");
         assert_eq!(tidy("[BLANK_AUDIO]"), "");
         assert_eq!(tidy("请不吝点赞 订阅 转发"), "");
-    }
-
-    #[test]
-    fn sizes_encoder_window() {
-        assert_eq!(audio_ctx(RATE * 7), 448);
-        assert_eq!(audio_ctx(RATE * 60), 1500);
-        assert_eq!(audio_ctx(RATE / 2), 256);
     }
 }

@@ -123,6 +123,10 @@ cargo build --release          # 得到 target\release\cc-monitor.exe
 
 不用管，cc-monitor 会在原来的网段里按设备 ID 找回来。换了网段的话，在模拟器里点 ▾ 重新选一次。
 
+### 语音识别不准，或提示「录音没收全」
+
+设备的录音走 UDP，丢了不会重发，设备和电脑最好在同一个局域网里。隔着 VPN 或信号差的 Wi-Fi 时，录音会缺段，识别结果就不对。`data\cc-monitor.log` 里每段录音记一行时长和音量；要看录音本身，设环境变量 `CC_MONITOR_KEEP_AUDIO=<目录>` 再启动，每段录音存成 WAV，识别结果存在旁边（平时不写盘）。
+
 ### 如何卸载
 
 托盘菜单取消勾选「接入 Claude Code」（从 `settings.json` 里删掉 cc-monitor 的 hook，其他设置不动），退出后删掉整个文件夹。

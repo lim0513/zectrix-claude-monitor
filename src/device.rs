@@ -6,7 +6,7 @@ use crate::state::{Change, DeviceInfo};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
-use zectrix_sdk::{Device, Event, ImageFormat, Key, KeyAction, OpenOptions};
+use zectrix_sdk::{Device, Event, ImageFormat, Key, KeyAction, OpenOptions, RecordingEnd};
 
 pub struct DeviceLink {
     frames: watch::Sender<Option<Vec<u8>>>,
@@ -92,6 +92,10 @@ async fn run(target: String, app: Arc<App>, mut frames: watch::Receiver<Option<V
         read_status(&device, &app).await;
         frames.mark_changed(); // resend the current frame after (re)connecting
 
+        // While the device records, the link is left to its audio: no frames, no status reads.
+        // Recording frames are not resent, and a picture pushed alongside them on a slow link
+        // is what loses a run of them. The device shows its own "listening" popup meanwhile.
+        let (rec_tx, mut recording) = tokio::sync::watch::channel(false);
         let events = {
             let (d, app) = (device.clone(), app.clone());
             tokio::spawn(async move {
@@ -104,10 +108,23 @@ async fn run(target: String, app: Arc<App>, mut frames: watch::Receiver<Option<V
                             Key::Confirm => "ok",
                         })),
                         // Holding Confirm records on the device (push-to-talk).
-                        Event::RecordingStarted => app.voice_listen(),
-                        Event::RecordingFinished { audio, reason } => match audio {
-                            Some(clip) => app.voice_audio(clip.samples),
-                            None => crate::log::line(&format!("device: 录音没有数据 {reason:?}")),
+                        // The device shows its own "listening" popup; no page of ours over it.
+                        Event::RecordingStarted => {
+                            rec_tx.send_replace(true);
+                        }
+                        // Frames lost on the way (UDP, no resend) cut the clip short; Whisper
+                        // turns such a clip into made-up sentences, so say so instead.
+                        Event::RecordingFinished { audio, reason } => match (audio, reason) {
+                            (Some(clip), RecordingEnd::Completed | RecordingEnd::Stopped | RecordingEnd::Limit) => {
+                                app.voice_audio(clip.samples);
+                                rec_tx.send_replace(false);
+                            }
+                            (clip, _) => {
+                                let secs = clip.map_or(0.0, |c| c.samples.len() as f64 / 16_000.0);
+                                crate::log::line(&format!("device: 录音不完整 {reason:?}（收到 {secs:.1} 秒）"));
+                                app.voice_failed("录音没收全，网络丢包了，请再说一次");
+                                rec_tx.send_replace(false);
+                            }
                         },
                         Event::Disconnected { reason } => {
                             crate::log::line(&format!("device: 断开 {reason:?}"));
@@ -126,11 +143,26 @@ async fn run(target: String, app: Arc<App>, mut frames: watch::Receiver<Option<V
             tokio::select! {
                 r = frames.changed() => if r.is_err() { break },
                 _ = poll.tick() => {
-                    read_status(&device, &app).await;
+                    if !*recording.borrow() {
+                        read_status(&device, &app).await;
+                    }
                     continue;
                 }
                 _ = stop.changed() => break,
                 _ = wait_finished(&events) => break,
+            }
+            if *recording.borrow() {
+                // Hold the frame until the recording is over (the SDK ends one that stalls
+                // for 3 s), then give the "transcribing" page a moment to be drawn and send
+                // that: on a slow link every push counts.
+                tokio::select! {
+                    _ = async {
+                        let _ = tokio::time::timeout(Duration::from_secs(120), recording.wait_for(|r| !r)).await;
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                    } => {}
+                    _ = stop.changed() => break,
+                    _ = wait_finished(&events) => break,
+                }
             }
             let png = frames.borrow_and_update().clone();
             if let Some(png) = png {

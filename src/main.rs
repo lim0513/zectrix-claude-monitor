@@ -196,6 +196,15 @@ impl App {
         self.mark(Change::Urgent);
     }
 
+    /// A recording that did not arrive whole: nothing to transcribe.
+    pub fn voice_failed(&self, msg: &str) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let target = st.voice.as_ref().and_then(|v| v.target.clone()).or_else(|| st.voice_target());
+        st.voice = Some(Voice { stage: VoiceStage::Done { ok: false, msg: msg.into() }, target, since: Local::now() });
+        drop(st);
+        self.mark(Change::Urgent);
+    }
+
     /// A finished recording: transcribe it, then ask for confirmation.
     pub fn voice_audio(self: &Arc<Self>, samples: Vec<i16>) {
         {
