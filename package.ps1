@@ -20,6 +20,8 @@ Copy-Item vendor\whisper-vulkan\*.exe, vendor\whisper-vulkan\*.dll "$out\whisper
 Copy-Item vendor\whisper-vulkan\LICENSE-whisper.cpp.txt "$out\licenses" -Force
 Copy-Item package\使用说明.txt $out -Force
 Copy-Item assets\fonts\*-OFL.txt "$out\licenses" -Force
+Copy-Item licenses\*.txt "$out\licenses" -Force
+Copy-Item LICENSE "$out\licenses\LICENSE-cc-monitor.txt" -Force
 
 $stage = Join-Path $env:TEMP "cc-monitor-package"
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue

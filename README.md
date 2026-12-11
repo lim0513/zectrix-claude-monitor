@@ -141,6 +141,7 @@ cargo build --release          # 得到 target\release\cc-monitor.exe
 | `src/setup.rs` / `src/hookcmd.rs` | 接入 Claude Code、hook 转发 |
 | `src/tray.rs` / `src/simwin.rs` / `src/sim.html` | 托盘、模拟器窗口和页面 |
 | `assets/fonts/` | Terminus、Fusion Pixel 点阵字体（OFL） |
+| `licenses/` | 编译进程序的第三方代码的许可证（官方 SDK、Opus），打包时一起放进 zip |
 | `package/使用说明.txt` | 随绿色版附带的使用说明 |
 | `docs/开发说明.md` | 实现细节 |
 
