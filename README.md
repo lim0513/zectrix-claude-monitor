@@ -25,7 +25,7 @@ Windows · Claude Code（VS Code / 命令行）· ZECTRIX Note 4 · Rust
 ## 项目亮点
 
 1. **在设备上处理 Claude 的请求**：权限批准（允许 / 以后不再问 / 拒绝 / 交回电脑）和 AskUserQuestion 的选择题都能在设备上答完，答案直接回到 VS Code。
-2. **按住 OK 说话**：本机 Whisper 识别（显卡加速，没有显卡用 CPU）。在对话页说话发给这个会话；在列表页说话问「助手」，让它打开工程、找文件。
+2. **按住 OK 说话**：本机 Whisper 识别，用 Vulkan 走显卡（NVIDIA / AMD / Intel 核显都行，没有就用 CPU）。在对话页说话发给这个会话；在列表页说话问「助手」，让它打开工程、找文件。
 3. **局域网直连，不经云端**：用官方 SDK 走 UDP 推图、收按键和录音；DHCP 换了 IP 会按设备 ID 自动找回，多台电脑、多台设备互不干扰。
 4. **不写临时文件**：画面在内存里渲染、推送；录音经管道交给 Whisper，文字从管道读回。
 5. **横竖都能放**：四个方向，竖放有单独的排版。
@@ -58,7 +58,7 @@ cargo build --release          # 得到 target\release\cc-monitor.exe
 第一次运行：
 
 1. 托盘出现小屏幕图标，弹出「接入 Claude Code」，选「是」（在 `%USERPROFILE%\.claude\settings.json` 里加 hook，改之前自动备份）。
-2. 后台下载语音模型（约 550 MB）到 `whisper\`，可续传；下载完之前其他功能照常用。
+2. 后台下载语音模型（约 550 MB）到 `whisper\`：先连 Hugging Face，连不上换国内镜像 hf-mirror.com；可续传，下载完核对 SHA-256。下载完之前其他功能照常用。
 3. 已经开着的 Claude Code 会话重开一次，就会出现在列表上。
 
 ### 3. 连接设备
@@ -105,6 +105,7 @@ cargo build --release          # 得到 target\release\cc-monitor.exe
 | `projects` | `%USERPROFILE%\source\repos` | 「助手」在这里找工程 |
 | `port` | `47800` | 本机端口；改了要在托盘里重新「接入 Claude Code」 |
 | `claude` | `claude` | claude 命令，不在 PATH 里时写完整路径 |
+| `model_url` | 空 | 语音模型的下载地址；空 = Hugging Face，不行再用 hf-mirror.com。下载完都要核对 SHA-256 |
 
 ## 排查问题
 

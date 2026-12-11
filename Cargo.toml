@@ -1,6 +1,6 @@
 [package]
 name = "cc-monitor"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 
 [dependencies]
@@ -15,5 +15,6 @@ windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Syst
 tray-icon = "0.28.0"
 zectrix-sdk = { git = "https://github.com/itopinion/zectrix-local-push-sdk", rev = "0dc44c31ba70ec0c2a558ec53de902663e45d3d3" }
 toml = "1.2.3"
+sha2 = "0.10"
 wry = "0.58.2"
 raw-window-handle = "0.6"

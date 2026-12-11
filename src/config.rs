@@ -23,6 +23,8 @@ pub struct Config {
     pub projects: String,
     pub port: u16,
     pub claude: String,
+    /// Where to fetch the speech model from first (empty: Hugging Face, then its China mirror).
+    pub model_url: String,
     /// How the device stands, see `ROTATIONS`.
     pub rotation: u16,
 }
@@ -134,6 +136,7 @@ impl Default for Config {
             projects: home.join("source").join("repos").display().to_string(),
             port: 47800,
             claude: "claude".into(),
+            model_url: String::new(),
             rotation: 0,
         }
     }
@@ -208,6 +211,10 @@ fn template(c: &Config) -> String {
          \n\
          # claude 命令。不在 PATH 里时写完整路径。\n\
          claude = \"claude\"\n\
+         \n\
+         # 语音模型（ggml-large-v3-turbo-q5_0.bin）的下载地址。留空 = 先 Hugging Face，不行再用国内镜像 hf-mirror.com。\n\
+         # 下载完会核对 SHA-256，别的来源也要是同一个文件。\n\
+         model_url = \"\"\n\
          \n\
          {rotation_comment}\n\
          rotation = 0\n",
