@@ -89,13 +89,8 @@ pub mod setup {
     use std::sync::Mutex;
 
     const BIN_URL: &str = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
-    /// Tried in order after `model_url` from config.toml. huggingface.co is blocked in mainland
-    /// China; hf-mirror.com serves the same files there (elsewhere it redirects to Hugging Face).
-    const MODEL_URLS: [&str; 2] = [
-        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
-        "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
-    ];
-    /// Hugging Face's LFS oid for the file: whatever the source, this is what must arrive.
+    const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+    /// Hugging Face's LFS oid for the file.
     const MODEL_SHA256: &str = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
     const MODEL_MB: u64 = 547;
 
@@ -196,32 +191,18 @@ pub mod setup {
             return Ok(());
         }
         let part = dir.join(format!("{MODEL}.part"));
-        let own = crate::config::get().model_url.trim().to_string();
-        let mut errors = Vec::new();
-        for url in std::iter::once(own.as_str()).filter(|u| !u.is_empty()).chain(MODEL_URLS) {
-            // Resumes a .part left by an earlier try (same file, whichever source).
-            if let Err(e) = curl(url, &part, true) {
-                errors.push(e);
-                continue;
-            }
-            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = State::Checking;
-            let sum = sha256(&part)?;
-            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = State::Downloading;
-            if sum != MODEL_SHA256 {
-                // Wrong or damaged: start over from the next source.
-                let _ = std::fs::remove_file(&part);
-                errors.push(format!("校验不对（{}）", host(url)));
-                continue;
-            }
-            std::fs::rename(&part, &model).map_err(|e| e.to_string())?;
-            crate::log::line(&format!("voice: 语音模型已下载并校验（{}）", host(url)));
-            return Ok(());
+        // Resumes a .part left by an earlier run.
+        curl(MODEL_URL, &part, true)?;
+        *STATE.lock().unwrap_or_else(|e| e.into_inner()) = State::Checking;
+        let sum = sha256(&part)?;
+        if sum != MODEL_SHA256 {
+            // Damaged: the next start downloads it again from scratch.
+            let _ = std::fs::remove_file(&part);
+            return Err("文件校验不对，已删除".into());
         }
-        Err(errors.join("；"))
-    }
-
-    fn host(url: &str) -> &str {
-        url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url)
+        std::fs::rename(&part, &model).map_err(|e| e.to_string())?;
+        crate::log::line("voice: 语音模型已下载并校验");
+        Ok(())
     }
 
     /// Lower-case hex SHA-256 of a file, read in 1 MB pieces.
@@ -246,13 +227,12 @@ pub mod setup {
         use super::*;
 
         #[test]
-        fn hashes_and_hosts() {
+        fn hashes() {
             let p = std::env::temp_dir().join(format!("cc-monitor-sha-{}.txt", std::process::id()));
             std::fs::write(&p, b"abc").unwrap();
             let sum = sha256(&p).unwrap();
             let _ = std::fs::remove_file(&p);
             assert_eq!(sum, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-            assert_eq!(host(MODEL_URLS[1]), "hf-mirror.com");
         }
 
         /// The model already downloaded must match the hash this version expects.

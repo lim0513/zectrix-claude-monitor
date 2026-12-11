@@ -15,8 +15,8 @@ cc-monitor —— 在 ZECTRIX Note 4 墨水屏上看 Claude Code 会话
 2. 弹出“接入 Claude Code”的确认框：选“是”。
    它会在 %USERPROFILE%\.claude\settings.json 里加入 cc-monitor 的 hook，改之前自动备份。
    已经开着的 Claude Code 会话要重开一次才会出现在屏幕上。
-3. 后台自动下载语音识别模型（约 550 MB）到本文件夹的 whisper\。先连 Hugging Face，连不上自动换国内镜像，
-   下载完会核对文件。有显卡时用显卡识别（Vulkan），更快；没有就用 CPU。
+3. 后台自动下载语音识别模型（约 550 MB）到本文件夹的 whisper\。下载完会核对文件，
+   有显卡时用显卡识别（Vulkan），更快；没有就用 CPU。
    下载完之前，语音功能会显示下载进度，其他功能都能用。下载中断了，重开 cc-monitor 会接着下。
 4. 左键点托盘图标，打开模拟器窗口。再点一次只是把窗口提到前面，不会多开。
    已经在运行时再双击 cc-monitor.exe，也是打开这个窗口，不会再启动一个。

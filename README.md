@@ -58,7 +58,7 @@ cargo build --release          # 得到 target\release\cc-monitor.exe
 第一次运行：
 
 1. 托盘出现小屏幕图标，弹出「接入 Claude Code」，选「是」（在 `%USERPROFILE%\.claude\settings.json` 里加 hook，改之前自动备份）。
-2. 后台下载语音模型（约 550 MB）到 `whisper\`：先连 Hugging Face，连不上换国内镜像 hf-mirror.com；可续传，下载完核对 SHA-256。下载完之前其他功能照常用。
+2. 后台下载语音模型（约 550 MB）到 `whisper\`（Hugging Face），可续传，下载完核对 SHA-256。下载完之前其他功能照常用。
 3. 已经开着的 Claude Code 会话重开一次，就会出现在列表上。
 
 ### 3. 连接设备
@@ -105,7 +105,6 @@ cargo build --release          # 得到 target\release\cc-monitor.exe
 | `projects` | `%USERPROFILE%\source\repos` | 「助手」在这里找工程 |
 | `port` | `47800` | 本机端口；改了要在托盘里重新「接入 Claude Code」 |
 | `claude` | `claude` | claude 命令，不在 PATH 里时写完整路径 |
-| `model_url` | 空 | 语音模型的下载地址；空 = Hugging Face，不行再用 hf-mirror.com。下载完都要核对 SHA-256 |
 
 ## 排查问题
 
