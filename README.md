@@ -38,7 +38,7 @@ Windows · Claude Code（VS Code / 命令行）· ZECTRIX Note 4 · Rust
 
 - Windows 10 1803 以上
 - [Claude Code](https://docs.anthropic.com/claude-code)，用订阅账号登录（用量从这里读）
-- ZECTRIX Note 4，固件 3.7.5 以上，和电脑在同一个局域网（或路由可达）
+- ZECTRIX Note 4，固件 3.7.5 以上，和电脑在同一个局域网（隔着 VPN 等会丢包的线路也能用，但语音识别不可靠）
 - 自己编译时：Rust（MSVC 工具链）、Visual Studio C++ 生成工具、CMake
 
 ### 2. 安装
