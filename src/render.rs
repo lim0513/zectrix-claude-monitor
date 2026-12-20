@@ -1073,11 +1073,16 @@ fn draw(st: &State, f: &Fonts, now: DateTime<Local>, drawn: &mut Drawn, portrait
         drawn.conv_lines = n;
         drawn.conv_end = Some((sessions[i].id.clone(), end));
         c.fill(0, c.foot() - 11, c.w, 1, true);
-        // Right side, from the edge: clock, page counter, then the "others waiting" tag.
+        // Right side, from the edge: clock, device status, page counter, then the "others waiting" tag.
         let fy = mid(f, Face::Body, c.foot());
         let clock = now.format("%H:%M").to_string();
         c.text_right(f, c.w - 8, fy, Face::Body, &clock, true);
         let mut x = c.w - 8 - f.width(Face::Body, &clock) - 12;
+        // Battery and Wi-Fi, as on the list page (the reading is hidden behind this page).
+        if let Some(d) = &st.device {
+            let top = c.foot() - ICON_H / 2;
+            x = device_status(&mut c, f, x, top, true, d) - 12;
+        }
         let counter = format!("{page}/{pages} 页");
         c.text_right(f, x, fy, Face::Label, &counter, true);
         x -= f.width(Face::Label, &counter) + 12;
@@ -1091,9 +1096,10 @@ fn draw(st: &State, f: &Fonts, now: DateTime<Local>, drawn: &mut Drawn, portrait
             c.fill(x, c.foot() - 9, w, 19, true);
             c.text(f, x + 5, mid(f, Face::Label, c.foot()), Face::Label, &tag, false);
         }
-        for short in ["OK 返回   按住 OK 说话", "OK 返回"] {
+        // Too long for the room left: tighter spacing first, then drop hints, paging last.
+        for short in ["OK 返回  上/下 翻页  按住 OK 说话", "OK 返回   上/下 翻页", "OK 返回"] {
             if 8 + f.width(Face::Body, &left) > x - 6 {
-                left = short.into();
+                left = c.keys(short);
             }
         }
         c.text(f, 8, fy, Face::Body, &left, true);
